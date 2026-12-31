@@ -1,17 +1,60 @@
-"""Formatter module for rendering Indian IPO reports as Telegram HTML."""
+"""Formatter module for rendering Indian Mainboard IPO reports as Telegram HTML tables."""
 
 from __future__ import annotations
 
 from html import escape
+from typing import Sequence
 
 from scraper import IPOReport, RecentlyListedIPO, UpcomingIPO, format_date_short
 
 
+def _truncate(text: str, max_width: int) -> str:
+    """Truncate text cleanly with an ellipsis when exceeding max_width."""
+    cleaned = " ".join(text.split())
+    if len(cleaned) <= max_width:
+        return cleaned
+    if max_width <= 1:
+        return cleaned[:max_width]
+    return cleaned[: max_width - 1].rstrip() + "…"
+
+
+def _render_table(
+    headers: Sequence[str],
+    rows: Sequence[Sequence[str]],
+    right_align_cols: set[int] | None = None,
+) -> str:
+    """Render an aligned plain-text table wrapped in Telegram-safe <pre> tags."""
+    right_cols = right_align_cols or set()
+    col_count = len(headers)
+    widths = [len(h) for h in headers]
+
+    for row in rows:
+        for idx in range(min(col_count, len(row))):
+            widths[idx] = max(widths[idx], len(row[idx]))
+
+    def format_row(cells: Sequence[str]) -> str:
+        formatted_cells: list[str] = []
+        for idx in range(col_count):
+            val = cells[idx] if idx < len(cells) else ""
+            if idx in right_cols:
+                formatted_cells.append(val.rjust(widths[idx]))
+            else:
+                formatted_cells.append(val.ljust(widths[idx]))
+        return " | ".join(formatted_cells)
+
+    header_line = format_row(headers)
+    separator_line = "-+-".join("-" * w for w in widths)
+    body_lines = [format_row(row) for row in rows]
+
+    table_text = "\n".join([header_line, separator_line, *body_lines])
+    return f"<pre>{escape(table_text)}</pre>"
+
+
 class TelegramMessageFormatter:
-    """Formats an IPOReport into a clean, readable Telegram HTML digest."""
+    """Formats an IPOReport into a clean, tabular Telegram HTML digest."""
 
     def format_report(self, report: IPOReport) -> str:
-        """Build the full Telegram HTML message for the daily Mainboard IPO alert."""
+        """Build the full Telegram HTML message with aligned <pre> tables."""
         date_label = format_date_short(report.report_date_ist)
         days = report.upcoming_window_days
         sections: list[str] = [
@@ -43,84 +86,73 @@ class TelegramMessageFormatter:
         ipos: list[UpcomingIPO],
         empty_text: str,
     ) -> str:
-        lines: list[str] = [f"<b>{title}</b>"]
+        header = f"<b>{title}</b>"
         if not ipos:
-            lines.append(f"<i>{escape(empty_text)}</i>")
-            return "\n".join(lines)
+            return f"{header}\n<i>{escape(empty_text)}</i>"
 
-        blocks = [self._format_upcoming_item(ipo) for ipo in ipos]
-        return "\n\n".join([lines[0], *blocks])
-
-    @staticmethod
-    def _format_upcoming_item(ipo: UpcomingIPO) -> str:
-        status_badge = "🟢 OPEN" if ipo.status == "Open" else "🗓️ UPCOMING"
-        name_html = (
-            f'<a href="{escape(ipo.url, quote=True)}"><b>{escape(ipo.name)}</b></a>'
-            if ipo.url
-            else f"<b>{escape(ipo.name)}</b>"
+        columns = (
+            "IPO Name",
+            "Status",
+            "Sector",
+            "Dates",
+            "Price Band",
+            "Lot",
+            "Size",
+            "GMP (Gain)",
+            "Listing",
         )
+        rows: list[list[str]] = []
+        for ipo in ipos:
+            gmp_display = (
+                f"{ipo.gmp} ({ipo.est_listing_gain_pct})"
+                if ipo.gmp != "N/A" and ipo.est_listing_gain_pct != "N/A"
+                else (ipo.gmp if ipo.gmp != "N/A" else "N/A")
+            )
+            lot_compact = ipo.lot_size.replace(" shares", "")
+            rows.append(
+                [
+                    _truncate(ipo.name, 26),
+                    ipo.status.upper(),
+                    _truncate(ipo.sector, 20),
+                    ipo.date_range_text,
+                    ipo.price_band,
+                    lot_compact,
+                    ipo.issue_size_cr,
+                    gmp_display,
+                    ipo.expected_listing_text,
+                ]
+            )
 
-        board_suffix = (
-            f" ({escape(ipo.exchange_label)})"
-            if ipo.board == "SME" and ipo.exchange_label and ipo.exchange_label != "SME"
-            else ""
-        )
-
-        gmp_display = (
-            f"{escape(ipo.gmp)} ({escape(ipo.est_listing_gain_pct)})"
-            if ipo.gmp != "N/A" and ipo.est_listing_gain_pct != "N/A"
-            else (escape(ipo.gmp) if ipo.gmp != "N/A" else "N/A")
-        )
-
-        return "\n".join(
-            [
-                f"• {name_html}{board_suffix} — <b>{status_badge}</b>",
-                f"  <b>Sector:</b> {escape(ipo.sector)}",
-                f"  <b>Dates:</b> {escape(ipo.date_range_text)}",
-                f"  <b>Price Band:</b> {escape(ipo.price_band)} | <b>Lot Size:</b> {escape(ipo.lot_size)}",
-                f"  <b>Issue Size:</b> {escape(ipo.issue_size_cr)}",
-                f"  <b>GMP / Est. Gain:</b> {gmp_display}",
-                f"  <b>Expected Listing:</b> {escape(ipo.expected_listing_text)}",
-            ]
-        )
+        table_html = _render_table(columns, rows, right_align_cols={4, 5, 6, 7})
+        return f"{header}\n{table_html}"
 
     def _format_recently_listed_section(self, ipos: list[RecentlyListedIPO]) -> str:
         header = "<b>🚀 Recently Listed Mainboard IPOs (Past 2 Days)</b>"
         if not ipos:
             return f"{header}\n<i>No Mainboard IPOs listed in the past 2 days.</i>"
 
-        blocks = [self._format_listed_item(ipo) for ipo in ipos]
-        return "\n\n".join([header, *blocks])
-
-    @staticmethod
-    def _format_listed_item(ipo: RecentlyListedIPO) -> str:
-        name_html = (
-            f'<a href="{escape(ipo.url, quote=True)}"><b>{escape(ipo.name)}</b></a>'
-            if ipo.url
-            else f"<b>{escape(ipo.name)}</b>"
+        columns = (
+            "IPO Name",
+            "Board",
+            "Sector",
+            "List Date",
+            "Issue",
+            "List",
+            "Gain/Loss",
         )
-        board_label = (
-            f"SME ({ipo.exchange_label})"
-            if ipo.board == "SME" and ipo.exchange_label and ipo.exchange_label != "SME"
-            else ipo.board
-        )
+        rows: list[list[str]] = []
+        for ipo in ipos:
+            rows.append(
+                [
+                    _truncate(ipo.name, 26),
+                    ipo.board,
+                    _truncate(ipo.sector, 22),
+                    format_date_short(ipo.listing_date, fallback="N/A"),
+                    ipo.issue_price,
+                    ipo.listing_price,
+                    ipo.listing_gain_pct,
+                ]
+            )
 
-        if ipo.listing_gain_value is None:
-            gain_icon = "⚪"
-        elif ipo.listing_gain_value > 0:
-            gain_icon = "📈"
-        elif ipo.listing_gain_value < 0:
-            gain_icon = "📉"
-        else:
-            gain_icon = "➖"
-
-        list_date_str = format_date_short(ipo.listing_date, fallback="N/A")
-        return "\n".join(
-            [
-                f"• {name_html} [{escape(board_label)}]",
-                f"  <b>Sector:</b> {escape(ipo.sector)}",
-                f"  <b>Listing Date:</b> {escape(list_date_str)}",
-                f"  <b>Issue Price:</b> {escape(ipo.issue_price)} → <b>Listing Price:</b> {escape(ipo.listing_price)}",
-                f"  <b>Listing Gain/Loss:</b> {gain_icon} <b>{escape(ipo.listing_gain_pct)}</b>",
-            ]
-        )
+        table_html = _render_table(columns, rows, right_align_cols={4, 5, 6})
+        return f"{header}\n{table_html}"
