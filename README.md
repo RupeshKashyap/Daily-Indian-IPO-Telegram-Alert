@@ -1,16 +1,16 @@
 # Daily Indian IPO Telegram Alert Bot
 
-A zero-cost, production-ready Python 3.11+ automation powered by **GitHub Actions** that sends a daily **8:30 AM IST (03:00 UTC)** Telegram digest covering:
+A zero-cost, production-ready Python 3.11+ automation powered by **GitHub Actions** that sends a daily **8:30 AM IST (03:00 UTC)** Telegram digest covering **Mainboard IPOs only**:
 
-1. **Upcoming & Open Indian IPOs** (split clearly into **Mainboard** and **SME** sections) with sector, open/close dates, status, price band, lot size, issue size, GMP & estimated listing gain, and expected listing date.
-2. **Recently Listed IPOs (Past 2 Days IST)** filtered strictly by `0 <= (today_ist - listing_date).days <= 2`, showing board, sector, issue price, listing date, listing price, and listing gain/loss %.
+1. **Mainboard IPOs (Open & Upcoming in Next 7 Days)** — currently Open Mainboard IPOs and Upcoming Mainboard IPOs opening within the next 7 days (`0 <= (open_date - today_ist).days <= 7`), with sector, open/close dates, status, price band, lot size, issue size, GMP & estimated listing gain, and expected listing date.
+2. **Recently Listed Mainboard IPOs (Past 2 Days IST)** — filtered strictly by `0 <= (today_ist - listing_date).days <= 2`, showing board, sector, issue price, listing date, listing price, and listing gain/loss %.
 
 ## Project Structure
 
 - `scraper.py` — `IPOWatchScraper` using `requests` + `BeautifulSoup4` (`lxml`) with retry & exponential backoff, Next.js SSR + HTML table fallback parsing, IST timezone logic, and detail-page enrichment.
 - `formatter.py` — `TelegramMessageFormatter` generating clean, escaped Telegram HTML (`parse_mode="HTML"`).
 - `notifier.py` — `TelegramNotifier` with Telegram Bot API POST + retry logic and HTML-safe 4,096-character message splitting (`split_html_message`).
-- `main.py` — CLI entry point supporting `--dry-run`, `--date YYYY-MM-DD`, `--no-enrich`, and `--verbose`.
+- `main.py` — CLI entry point supporting `--dry-run`, `--date YYYY-MM-DD`, `--days N` (default `7`), `--no-enrich`, and `--verbose`.
 - `requirements.txt` — Python dependencies.
 - `.github/workflows/daily_ipo_alert.yml` — Scheduled daily GitHub Actions workflow + manual `workflow_dispatch`.
 - `tests/test_ipo_notifier.py` — Automated unit tests.

@@ -18,6 +18,7 @@ from scraper import (
     format_issue_size_cr,
     format_lot_size,
     is_recently_listed,
+    is_within_upcoming_window,
     resolve_ipo_status,
 )
 
@@ -56,6 +57,22 @@ class TestDateAndNormalizationHelpers(unittest.TestCase):
         self.assertTrue(is_recently_listed(date(2026, 12, 29), today))  # 2 days ago
         self.assertFalse(is_recently_listed(date(2026, 12, 28), today))  # 3 days ago
         self.assertFalse(is_recently_listed(None, today))
+
+    def test_is_within_upcoming_window_7_days(self) -> None:
+        today = date(2026, 12, 31)
+        # Currently open
+        self.assertTrue(is_within_upcoming_window(date(2026, 12, 29), date(2026, 12, 31), today, 7))
+        # Opens today
+        self.assertTrue(is_within_upcoming_window(date(2026, 12, 31), date(2027, 1, 2), today, 7))
+        # Opens in 1 day and exactly 7 days
+        self.assertTrue(is_within_upcoming_window(date(2027, 1, 1), date(2027, 1, 5), today, 7))
+        self.assertTrue(is_within_upcoming_window(date(2027, 1, 7), date(2027, 1, 9), today, 7))
+        # Opens in 8 days -> excluded
+        self.assertFalse(is_within_upcoming_window(date(2027, 1, 8), date(2027, 1, 12), today, 7))
+        # Already closed -> excluded
+        self.assertFalse(is_within_upcoming_window(date(2026, 12, 28), date(2026, 12, 30), today, 7))
+        # TBA (no open date) -> excluded
+        self.assertFalse(is_within_upcoming_window(None, None, today, 7))
 
     def test_resolve_ipo_status_ist_dates(self) -> None:
         today = date(2026, 12, 29)
@@ -125,7 +142,6 @@ class TestHTMLMessageSplitter(unittest.TestCase):
         report = IPOReport(
             report_date_ist=date(2026, 12, 31),
             mainboard_upcoming_open=mainboard,
-            sme_upcoming_open=[],
             recently_listed=[],
         )
         html = formatter.format_report(report)
@@ -178,6 +194,42 @@ class TestFormatterAndFallbackTableScraper(unittest.TestCase):
         self.assertEqual(len(filtered), 1)
         self.assertEqual(filtered[0].name, "Recent Co")
         self.assertEqual(filtered[0].listing_gain_pct, "+25.00%")
+
+    def test_fetch_report_filters_mainboard_only_and_7_day_window(self) -> None:
+        html = """
+        <html><body>
+        <table>
+            <tr><th>IPO NAME</th><th>IPO RATING</th><th>PRICE BAND</th><th>DATE</th><th>TYPE</th><th>STATUS</th></tr>
+            <tr><td><a href="/mb-open/">Mainboard Open</a></td><td>-</td><td>₹100 - ₹110</td><td>30 Dec - 01 Jan</td><td>Mainboard</td><td>Open</td></tr>
+            <tr><td><a href="/mb-soon/">Mainboard In 5 Days</a></td><td>-</td><td>₹200 - ₹210</td><td>05 Jan - 07 Jan</td><td>Mainboard</td><td>Upcoming</td></tr>
+            <tr><td><a href="/mb-far/">Mainboard In 10 Days</a></td><td>-</td><td>₹300 - ₹310</td><td>10 Jan - 12 Jan</td><td>Mainboard</td><td>Upcoming</td></tr>
+            <tr><td><a href="/mb-tba/">Mainboard TBA</a></td><td>-</td><td>₹0</td><td>-</td><td>Mainboard</td><td>Upcoming</td></tr>
+            <tr><td><a href="/sme-soon/">SME In 2 Days</a></td><td>-</td><td>₹80 - ₹85</td><td>02 Jan - 04 Jan</td><td>NSE Emerge</td><td>Upcoming</td></tr>
+        </table>
+        <table>
+            <tr><th>Company</th><th>List Date</th><th>Issue Price</th><th>List Price</th><th>List Gain</th><th>Returns</th></tr>
+            <tr><td><a href="/ipo/mb-listed/">Mainboard Listed</a></td><td>30 Dec 2026</td><td>₹100</td><td>₹120</td><td>+₹20</td><td>+20%</td></tr>
+        </table>
+        </body></html>
+        """
+        mock_http = MagicMock()
+        mock_http.get_text.side_effect = [html, "<html></html>", "<html></html>"]
+
+        scraper = IPOWatchScraper(
+            http_client=mock_http,
+            today_ist=date(2026, 12, 31),
+            upcoming_window_days=7,
+            enrich_details=False,
+        )
+        report = scraper.fetch_report()
+
+        names = [ipo.name for ipo in report.mainboard_upcoming_open]
+        self.assertEqual(names, ["Mainboard Open", "Mainboard In 5 Days"])
+        self.assertEqual([ipo.name for ipo in report.recently_listed], ["Mainboard Listed"])
+
+        msg = TelegramMessageFormatter().format_report(report)
+        self.assertNotIn("SME IPOs", msg)
+        self.assertIn("Next 7 Days", msg)
 
     def test_notifier_requires_env_vars(self) -> None:
         notifier = TelegramNotifier(bot_token="", chat_id="")

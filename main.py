@@ -9,7 +9,7 @@ from datetime import date
 
 from formatter import TelegramMessageFormatter
 from notifier import TELEGRAM_MAX_MESSAGE_LENGTH, TelegramNotifier, split_html_message
-from scraper import IPOWatchScraper, get_today_ist
+from scraper import DEFAULT_UPCOMING_WINDOW_DAYS, IPOWatchScraper, get_today_ist
 
 
 def configure_logging(verbose: bool = False) -> None:
@@ -25,7 +25,10 @@ def configure_logging(verbose: bool = False) -> None:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse command-line arguments."""
     parser = argparse.ArgumentParser(
-        description="Fetch daily Indian IPO updates (Mainboard, SME & Recently Listed) and notify via Telegram."
+        description=(
+            "Fetch daily Mainboard Indian IPO updates (Open & Upcoming within 7 days, "
+            "plus Recently Listed) and notify via Telegram."
+        )
     )
     parser.add_argument(
         "--dry-run",
@@ -37,6 +40,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=str,
         default=None,
         help="Override IST reference date in YYYY-MM-DD format (default: current Asia/Kolkata date).",
+    )
+    parser.add_argument(
+        "--days",
+        type=int,
+        default=DEFAULT_UPCOMING_WINDOW_DAYS,
+        help=f"Upcoming open-date lookahead window in days (default: {DEFAULT_UPCOMING_WINDOW_DAYS}).",
     )
     parser.add_argument(
         "--no-enrich",
@@ -54,6 +63,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def run(
     dry_run: bool = False,
     reference_date: date | None = None,
+    upcoming_window_days: int = DEFAULT_UPCOMING_WINDOW_DAYS,
     enrich_details: bool = True,
 ) -> int:
     """Run the end-to-end scrape -> format -> notify pipeline."""
@@ -65,7 +75,11 @@ def run(
         # Fail fast if credentials are missing before scraping
         notifier.validate_config()
 
-    scraper = IPOWatchScraper(today_ist=today_ist, enrich_details=enrich_details)
+    scraper = IPOWatchScraper(
+        today_ist=today_ist,
+        upcoming_window_days=upcoming_window_days,
+        enrich_details=enrich_details,
+    )
     report = scraper.fetch_report()
 
     formatter = TelegramMessageFormatter()
@@ -102,6 +116,7 @@ def main(argv: list[str] | None = None) -> int:
         return run(
             dry_run=args.dry_run,
             reference_date=ref_date,
+            upcoming_window_days=args.days,
             enrich_details=not args.no_enrich,
         )
     except EnvironmentError as exc:

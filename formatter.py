@@ -11,36 +11,28 @@ class TelegramMessageFormatter:
     """Formats an IPOReport into a clean, readable Telegram HTML digest."""
 
     def format_report(self, report: IPOReport) -> str:
-        """Build the full Telegram HTML message for the daily IPO alert."""
+        """Build the full Telegram HTML message for the daily Mainboard IPO alert."""
         date_label = format_date_short(report.report_date_ist)
+        days = report.upcoming_window_days
         sections: list[str] = [
-            f"<b>📊 Daily Indian IPO Alert — {escape(date_label)} (IST)</b>",
+            f"<b>📊 Daily Mainboard IPO Alert — {escape(date_label)} (IST)</b>",
         ]
 
-        # Section 1: Mainboard Upcoming / Open IPOs
+        # Section 1: Mainboard Upcoming / Open IPOs (within next N days)
         sections.append(
             self._format_upcoming_section(
-                title="🏛️ Mainboard IPOs (Open &amp; Upcoming)",
+                title=f"🏛️ Mainboard IPOs (Open &amp; Upcoming in Next {days} Days)",
                 ipos=report.mainboard_upcoming_open,
-                empty_text="No Open or Upcoming Mainboard IPOs currently listed.",
+                empty_text=f"No Mainboard IPOs currently Open or opening within the next {days} days.",
             )
         )
 
-        # Section 2: SME Upcoming / Open IPOs
-        sections.append(
-            self._format_upcoming_section(
-                title="🏢 SME IPOs (Open &amp; Upcoming)",
-                ipos=report.sme_upcoming_open,
-                empty_text="No Open or Upcoming SME IPOs currently listed.",
-            )
-        )
-
-        # Section 3: Recently Listed IPOs (Past 2 Days)
+        # Section 2: Recently Listed Mainboard IPOs (Past 2 Days)
         sections.append(self._format_recently_listed_section(report.recently_listed))
 
         # Footer
         sections.append(
-            f"<i>Source: {escape(report.source_name)} • GMP is unofficial &amp; indicative only.</i>"
+            f"<i>Source: {escape(report.source_name)} • Mainboard only • GMP is unofficial &amp; indicative only.</i>"
         )
 
         return "\n\n".join(sections)
@@ -93,9 +85,9 @@ class TelegramMessageFormatter:
         )
 
     def _format_recently_listed_section(self, ipos: list[RecentlyListedIPO]) -> str:
-        header = "<b>🚀 Recently Listed IPOs (Past 2 Days)</b>"
+        header = "<b>🚀 Recently Listed Mainboard IPOs (Past 2 Days)</b>"
         if not ipos:
-            return f"{header}\n<i>No IPOs listed in the past 2 days.</i>"
+            return f"{header}\n<i>No Mainboard IPOs listed in the past 2 days.</i>"
 
         blocks = [self._format_listed_item(ipo) for ipo in ipos]
         return "\n\n".join([header, *blocks])

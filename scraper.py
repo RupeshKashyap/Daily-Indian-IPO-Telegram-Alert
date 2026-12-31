@@ -27,6 +27,7 @@ BASE_URL = "https://ipowatch.in"
 UPCOMING_LIST_URL = f"{BASE_URL}/upcoming-ipo-calendar-ipo-list/"
 GMP_AND_LISTINGS_URL = f"{BASE_URL}/ipo-grey-market-premium-latest-ipo-gmp/"
 HOME_URL = f"{BASE_URL}/"
+DEFAULT_UPCOMING_WINDOW_DAYS = 7
 
 DEFAULT_HEADERS: dict[str, str] = {
     "User-Agent": (
@@ -82,12 +83,12 @@ class RecentlyListedIPO:
 
 @dataclass(slots=True)
 class IPOReport:
-    """Aggregated daily IPO report snapshot."""
+    """Aggregated daily Mainboard IPO report snapshot."""
 
     report_date_ist: date
     mainboard_upcoming_open: list[UpcomingIPO] = field(default_factory=list)
-    sme_upcoming_open: list[UpcomingIPO] = field(default_factory=list)
     recently_listed: list[RecentlyListedIPO] = field(default_factory=list)
+    upcoming_window_days: int = DEFAULT_UPCOMING_WINDOW_DAYS
     source_name: str = "ipowatch.in"
 
 
@@ -158,6 +159,22 @@ def parse_date_flexible(raw: Any, default_year: int | None = None) -> date | Non
     return None
 
 
+def _resolve_closest_year(parsed: date, reference_date: date) -> date:
+    """Shift a yearless date to the year closest to reference_date (handles Dec/Jan rollover)."""
+    best = parsed
+    best_dist = abs((parsed - reference_date).days)
+    for delta_year in (-1, 1):
+        try:
+            candidate = date(parsed.year + delta_year, parsed.month, parsed.day)
+        except ValueError:
+            continue
+        dist = abs((candidate - reference_date).days)
+        if dist < best_dist:
+            best = candidate
+            best_dist = dist
+    return best
+
+
 def parse_date_range(
     raw_range: str | None,
     reference_date: date,
@@ -172,17 +189,27 @@ def parse_date_range(
     parts = re.split(r"\s*[–—-]\s*", cleaned, maxsplit=1)
     if len(parts) != 2:
         single = parse_date_flexible(cleaned, default_year=reference_date.year)
+        if single and not re.search(r"\d{4}", cleaned):
+            single = _resolve_closest_year(single, reference_date)
         return single, single
 
     start_raw, end_raw = parts[0].strip(), parts[1].strip()
+    end_has_year = bool(re.search(r"\d{4}", end_raw))
+    start_has_year = bool(re.search(r"\d{4}", start_raw))
+
     end_dt = parse_date_flexible(end_raw, default_year=reference_date.year)
+    if end_dt and not end_has_year:
+        end_dt = _resolve_closest_year(end_dt, reference_date)
+
     inferred_year = end_dt.year if end_dt else reference_date.year
     start_dt = parse_date_flexible(start_raw, default_year=inferred_year)
+    if start_dt and not start_has_year:
+        start_dt = _resolve_closest_year(start_dt, end_dt or reference_date)
 
     # Handle year rollover like "30 Dec - 02 Jan"
-    if start_dt and end_dt and start_dt > end_dt and not re.search(r"\d{4}", start_raw):
+    if start_dt and end_dt and start_dt > end_dt and not start_has_year:
         if start_dt.month == 12 and end_dt.month == 1:
-            end_dt = date(start_dt.year + 1, end_dt.month, end_dt.day)
+            start_dt = date(end_dt.year - 1, start_dt.month, start_dt.day)
 
     return start_dt, end_dt
 
@@ -400,6 +427,21 @@ def resolve_ipo_status(
     return "Upcoming"
 
 
+def is_within_upcoming_window(
+    open_date: date | None,
+    close_date: date | None,
+    today_ist: date,
+    window_days: int = DEFAULT_UPCOMING_WINDOW_DAYS,
+) -> bool:
+    """Return True if an IPO is currently Open or opens within the next `window_days` days."""
+    if open_date is None:
+        return False
+    if close_date is not None and open_date <= today_ist <= close_date:
+        return True
+    days_until_open = (open_date - today_ist).days
+    return 0 <= days_until_open <= window_days
+
+
 def is_recently_listed(listing_date: date | None, today_ist: date, max_days: int = 2) -> bool:
     """Return True if 0 <= (today_ist - listing_date).days <= max_days."""
     if listing_date is None:
@@ -498,24 +540,30 @@ class RetryHTTPClient:
 
 
 class IPOWatchScraper:
-    """Scrapes Upcoming/Open and Recently Listed Indian IPOs from ipowatch.in."""
+    """Scrapes Mainboard Upcoming/Open (within 7 days) and Recently Listed IPOs from ipowatch.in."""
 
     def __init__(
         self,
         http_client: RetryHTTPClient | None = None,
         today_ist: date | None = None,
+        upcoming_window_days: int = DEFAULT_UPCOMING_WINDOW_DAYS,
         enrich_details: bool = True,
         detail_delay_seconds: float = 0.25,
     ) -> None:
         self.http = http_client or RetryHTTPClient()
         self.today_ist = today_ist or get_today_ist()
+        self.upcoming_window_days = upcoming_window_days
         self.enrich_details = enrich_details
         self.detail_delay_seconds = detail_delay_seconds
         self._detail_cache: dict[str, dict[str, Any]] = {}
 
     def fetch_report(self) -> IPOReport:
-        """Fetch, merge, enrich, and filter the daily Indian IPO report."""
-        logger.info("Fetching Indian IPO data for IST date %s...", self.today_ist.isoformat())
+        """Fetch, merge, enrich, and filter the daily Mainboard Indian IPO report."""
+        logger.info(
+            "Fetching Mainboard Indian IPO data for IST date %s (upcoming window: %d days)...",
+            self.today_ist.isoformat(),
+            self.upcoming_window_days,
+        )
 
         upcoming_candidates: dict[str, UpcomingIPO] = {}
         listed_candidates: dict[str, RecentlyListedIPO] = {}
@@ -540,59 +588,68 @@ class IPOWatchScraper:
             for item in self.parse_home_page(home_html):
                 self._merge_upcoming(upcoming_candidates, item)
 
-        # Filter to only Open or Upcoming IPOs
-        active_ipos = [
-            ipo for ipo in upcoming_candidates.values() if ipo.status in {"Open", "Upcoming"}
+        # Keep only Mainboard IPOs that are Open or Upcoming
+        mainboard_candidates = [
+            ipo
+            for ipo in upcoming_candidates.values()
+            if ipo.board == "Mainboard" and ipo.status in {"Open", "Upcoming"}
         ]
 
-        # Enrich Open/Upcoming IPOs missing key fields (sector, lot size, issue size, dates)
+        # Enrich Mainboard candidates missing dates or key details before applying the 7-day filter
         if self.enrich_details:
-            for ipo in active_ipos:
-                if self._needs_upcoming_enrichment(ipo) and ipo.slug:
+            for ipo in mainboard_candidates:
+                if (ipo.open_date is None or self._needs_upcoming_enrichment(ipo)) and ipo.slug:
                     self._enrich_upcoming_ipo(ipo)
 
-        # Re-check status after enrichment in case detail page supplied open/close dates
-        active_ipos = [
-            ipo for ipo in active_ipos if ipo.status in {"Open", "Upcoming"}
+        # Apply strict Mainboard + Open/Upcoming within N-day window filter
+        mainboard = [
+            ipo
+            for ipo in mainboard_candidates
+            if ipo.board == "Mainboard"
+            and ipo.status in {"Open", "Upcoming"}
+            and is_within_upcoming_window(
+                ipo.open_date,
+                ipo.close_date,
+                self.today_ist,
+                window_days=self.upcoming_window_days,
+            )
         ]
 
-        # Filter recently listed IPOs to strictly 0 <= (today_ist - listing_date).days <= 2
+        # Filter recently listed IPOs to Mainboard only within past 2 days (IST)
         recent_listed = [
             ipo
             for ipo in listed_candidates.values()
-            if is_recently_listed(ipo.listing_date, self.today_ist, max_days=2)
+            if ipo.board == "Mainboard"
+            and is_recently_listed(ipo.listing_date, self.today_ist, max_days=2)
         ]
 
-        # Enrich recently listed IPOs to populate Sector and confirm Board/Issue Price
+        # Enrich recently listed Mainboard IPOs to populate Sector and confirm Board/Issue Price
         if self.enrich_details:
             for ipo in recent_listed:
                 if (ipo.sector in {"", "N/A", "TBA"}) and ipo.slug:
                     self._enrich_listed_ipo(ipo)
-
-        mainboard = [ipo for ipo in active_ipos if ipo.board == "Mainboard"]
-        sme = [ipo for ipo in active_ipos if ipo.board == "SME"]
+            # Re-verify board after enrichment
+            recent_listed = [ipo for ipo in recent_listed if ipo.board == "Mainboard"]
 
         mainboard.sort(key=self._upcoming_sort_key)
-        sme.sort(key=self._upcoming_sort_key)
         recent_listed.sort(
             key=lambda x: (
                 -(x.listing_date.toordinal() if x.listing_date else 0),
-                x.board != "Mainboard",
                 x.name.lower(),
             )
         )
 
         logger.info(
-            "Scrape complete: %d Mainboard (Open/Upcoming), %d SME (Open/Upcoming), %d Recently Listed (past 2 days).",
+            "Scrape complete: %d Mainboard (Open/Upcoming within %d days), %d Recently Listed Mainboard (past 2 days).",
             len(mainboard),
-            len(sme),
+            self.upcoming_window_days,
             len(recent_listed),
         )
         return IPOReport(
             report_date_ist=self.today_ist,
             mainboard_upcoming_open=mainboard,
-            sme_upcoming_open=sme,
             recently_listed=recent_listed,
+            upcoming_window_days=self.upcoming_window_days,
         )
 
     def parse_upcoming_list_page(self, html: str) -> list[UpcomingIPO]:
