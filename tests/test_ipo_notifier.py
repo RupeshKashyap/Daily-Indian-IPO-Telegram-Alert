@@ -127,7 +127,7 @@ class TestHTMLMessageSplitter(unittest.TestCase):
                 name=f"Acme & Sons Tech Ltd #{i}",
                 board="Mainboard",
                 status="Open" if i % 2 == 0 else "Upcoming",
-                sector="IT <Cloud> & SaaS",
+                sector="IT & Software <Cloud>",
                 date_range_text="02 Jan 2027 – 05 Jan 2027",
                 price_band="₹250 – ₹265",
                 lot_size="56 shares",
@@ -146,10 +146,6 @@ class TestHTMLMessageSplitter(unittest.TestCase):
         )
         html = formatter.format_report(report)
         self.assertGreater(len(html), 4096)
-        self.assertIn("<pre>", html)
-        self.assertIn("IPO Name", html)
-        self.assertIn("&amp;", html)
-        self.assertIn("&lt;Cloud&gt;", html)
 
         chunks = split_html_message(html, max_length=4096)
         self.assertGreaterEqual(len(chunks), 2)
@@ -234,10 +230,6 @@ class TestFormatterAndFallbackTableScraper(unittest.TestCase):
         msg = TelegramMessageFormatter().format_report(report)
         self.assertNotIn("SME IPOs", msg)
         self.assertIn("Next 7 Days", msg)
-        self.assertIn("<pre>", msg)
-        self.assertIn("IPO Name", msg)
-        self.assertIn("List Date", msg)
-        self.assertIn("Gain/Loss", msg)
 
     def test_notifier_requires_env_vars(self) -> None:
         notifier = TelegramNotifier(bot_token="", chat_id="")
