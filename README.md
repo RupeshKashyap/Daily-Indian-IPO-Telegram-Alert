@@ -1,6 +1,6 @@
 # Daily Indian IPO Telegram Alert Bot
 
-A zero-cost, production-ready Python 3.11+ automation powered by **GitHub Actions** that sends a daily **8:30 AM IST (03:00 UTC)** Telegram digest covering **Mainboard IPOs only**:
+A zero-cost, production-ready Python 3.11+ automation powered by **GitHub Actions** that sends twice-daily Telegram digests at **7:50 AM IST (02:20 UTC)** and **3:50 PM IST (10:20 UTC)** covering **Mainboard IPOs only**:
 
 1. **Mainboard IPOs (Open & Upcoming in Next 7 Days)** — currently Open Mainboard IPOs and Upcoming Mainboard IPOs opening within the next 7 days (`0 <= (open_date - today_ist).days <= 7`), with sector, open/close dates, status, price band, lot size, issue size, GMP & estimated listing gain, and expected listing date.
 2. **Recently Listed Mainboard IPOs (Past 2 Days IST)** — filtered strictly by `0 <= (today_ist - listing_date).days <= 2`, showing board, sector, issue price, listing date, listing price, and listing gain/loss %.
@@ -49,7 +49,7 @@ A zero-cost, production-ready Python 3.11+ automation powered by **GitHub Action
 1. In your GitHub repository, open the **Actions** tab.
 2. Select **Daily Indian IPO Telegram Alert** from the left sidebar.
 3. Click **Run workflow** → choose `dry_run: true` first if you want to inspect the output in logs, or leave `false` to receive a live Telegram message immediately.
-4. Going forward, GitHub Actions runs automatically every day at **8:30 AM IST (`0 3 * * *` UTC)**.
+4. Going forward, GitHub Actions runs automatically twice daily at **7:50 AM IST (`20 2 * * *` UTC)** and **3:50 PM IST (`20 10 * * *` UTC)**.
 
 ---
 
